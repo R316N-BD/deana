@@ -3,6 +3,7 @@ import { SORT_FILTER_OPTIONS, type ExplorerFilters } from "../../lib/explorer";
 import { useTheme } from "../../lib/theme";
 import type { ExplorerTab, InsightCategory, MarkerSort, ProfileMeta, ReportEntry, ReportFacets, StoredMarkerSummary, StoredReportEntry } from "../../types";
 import { modelDisplayName } from "../../lib/ai/models";
+import type { ExportKind } from "../../lib/exporters";
 import {
   byokProviderPresetFromBaseUrl,
   byokProviderPresetFromId,
@@ -85,6 +86,9 @@ export function ExplorerShell({
   onTabChange,
   onBackHome,
   onOpenSettings,
+  onExport,
+  exportingKind = null,
+  exportError = null,
 }: {
   report: ExplorerReportCard;
   activeTab: ExplorerTab;
@@ -93,10 +97,19 @@ export function ExplorerShell({
   onTabChange?: (tab: ExplorerTab) => void;
   onBackHome?: () => void;
   onOpenSettings?: () => void;
+  onExport?: (kind: ExportKind) => void;
+  exportingKind?: ExportKind | null;
+  exportError?: string | null;
 }) {
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const [isExportMenuOpen, setIsExportMenuOpen] = useState(false);
   const [modal, setModal] = useState<"privacy" | "help" | "support" | null>(null);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const startExport = (kind: ExportKind) => {
+    setIsExportMenuOpen(false);
+    setIsMobileMenuOpen(false);
+    onExport?.(kind);
+  };
   const visibleNav = isAiEnabled ? nav : visibleNavWithoutAi;
   const visibleTabs = isAiEnabled ? tabs : visibleTabsWithoutAi;
 
@@ -152,6 +165,30 @@ export function ExplorerShell({
               </span>
             </button>
             <button className="dn-local-status" onClick={() => setModal("privacy")}><Icon name="shield" /> All analysis is local <i /></button>
+            {onExport ? (
+              <div className="dn-export-menu dn-hide-mobile">
+                <button
+                  className="dn-button dn-button--secondary"
+                  aria-haspopup="menu"
+                  aria-expanded={isExportMenuOpen}
+                  disabled={exportingKind !== null}
+                  onClick={() => setIsExportMenuOpen((open) => !open)}
+                >
+                  <Icon name="download" /> {exportingKind ? "Preparing…" : "Download"}
+                </button>
+                {isExportMenuOpen ? <div className="dn-mobile-menu-backdrop" onClick={() => setIsExportMenuOpen(false)} /> : null}
+                {isExportMenuOpen ? (
+                  <div className="dn-export-menu__panel" role="menu" aria-label="Download options">
+                    <button role="menuitem" onClick={() => startExport("report")}>
+                      <Icon name="file" /> Full report (HTML)
+                    </button>
+                    <button role="menuitem" onClick={() => startExport("markers")}>
+                      <Icon name="list" /> All markers (CSV)
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
             <button className="dn-icon-button dn-hide-mobile" aria-label="Help" onClick={() => setModal("help")}><Icon name="help" /></button>
             <div className="dn-show-mobile" style={{ position: "relative" }}>
               <button className="dn-icon-button" aria-label="Menu" aria-expanded={isMobileMenuOpen} onClick={() => setIsMobileMenuOpen((v) => !v)}>
@@ -160,6 +197,16 @@ export function ExplorerShell({
               {isMobileMenuOpen ? <div className="dn-mobile-menu-backdrop" onClick={() => setIsMobileMenuOpen(false)} /> : null}
               {isMobileMenuOpen ? (
                 <nav className="dn-mobile-menu" aria-label="Mobile menu">
+                  {onExport ? (
+                    <>
+                      <button disabled={exportingKind !== null} onClick={() => startExport("report")}>
+                        <Icon name="download" /> Download report
+                      </button>
+                      <button disabled={exportingKind !== null} onClick={() => startExport("markers")}>
+                        <Icon name="download" /> Download markers (CSV)
+                      </button>
+                    </>
+                  ) : null}
                   <button onClick={() => { setIsMobileMenuOpen(false); onOpenSettings?.(); }}>
                     <Icon name="settings" /> Settings
                   </button>
@@ -173,6 +220,7 @@ export function ExplorerShell({
               ) : null}
             </div>
           </header>
+          {exportError ? <p className="dn-error-text dn-export-error" role="alert">{exportError}</p> : null}
 
           <div className="dn-tabbar-wrap">
             <nav className="dn-tabbar" aria-label="Explorer sections">

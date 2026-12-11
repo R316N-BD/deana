@@ -104,4 +104,34 @@ describe("support triggers", () => {
 
     expect(screen.getByRole("dialog", { name: "Support Deana" })).toBeInTheDocument();
   });
+  it("offers report and marker downloads from the Explorer header", async () => {
+    const user = userEvent.setup();
+    const onExport = vi.fn();
+
+    render(
+      <ExplorerShell
+        report={{
+          id: "profile-1",
+          name: "Example",
+          provider: "23andMe",
+          build: "GRCh37",
+          markerCount: 1234,
+          evidencePackVersion: "2026-05-core",
+        }}
+        activeTab="overview"
+        onExport={onExport}
+      >
+        <p>Explorer content</p>
+      </ExplorerShell>,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Download" }));
+    await user.click(screen.getByRole("menuitem", { name: /Full report/i }));
+    expect(onExport).toHaveBeenLastCalledWith("report");
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Download" }));
+    await user.click(screen.getByRole("menuitem", { name: /All markers/i }));
+    expect(onExport).toHaveBeenLastCalledWith("markers");
+  });
 });
