@@ -4888,3 +4888,83 @@ a {
     border-radius: 0;
   }
 }
+
+/* Same-person check (Overview tab) */
+.dn-same-person-card {
+  margin: 18px 28px 28px;
+  padding: 22px;
+}
+
+@media (max-width: 980px) {
+  .dn-same-person-card {
+    margin-inline: 18px;
+  }
+}
+
+.dn-same-person-card > p {
+  max-width: 70ch;
+}
+
+.dn-same-person-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.dn-same-person-controls .dn-field {
+  flex: 1 1 320px;
+  max-width: 560px;
+}
+
+.dn-same-person-result {
+  margin-top: 16px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--dn-line);
+}
+
+.dn-same-person-result h3 {
+  margin: 0 0 6px;
+}
+
+.dn-same-person-result--success {
+  background: var(--dn-success-bg);
+  border-color: transparent;
+}
+
+.dn-same-person-result--error {
+  background: var(--dn-danger-bg);
+  border-color: transparent;
+}
+
+.dn-same-person-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+  margin: 12px 0;
+}
+
+.dn-same-person-stats dt {
+  font-size: 0.85em;
+  opacity: 0.8;
+}
+
+.dn-same-person-stats dd {
+  margin: 2px 0 0;
+  font-weight: 600;
+}
+
+.dn-same-person-table {
+  width: 100%;
+  margin-top: 8px;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.dn-same-person-table th,
+.dn-same-person-table td {
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--dn-line);
+  text-align: left;
+}

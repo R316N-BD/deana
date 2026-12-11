@@ -10,6 +10,8 @@ import {
   SettingsModal,
 } from "../components/deana/explorer";
 import { ExplorerAiChat } from "../components/deana/aiChat";
+import { SamePersonCheckCard } from "../components/deana/samePersonCheck";
+import { compareGenotypes } from "../lib/concordance";
 import { availableModelsFromEnv } from "../lib/ai/models";
 import {
   normalizeByokMaxFindings,
@@ -23,6 +25,7 @@ import {
   matchesEntryFilters,
 } from "../lib/explorer";
 import {
+  loadProfileMarkers,
   loadProfileMeta,
   loadReportEntry,
 } from "../lib/storage";
@@ -30,10 +33,12 @@ import { loadExplorerPage } from "../lib/explorerSearch";
 import { downloadProfileExport, type ExportKind } from "../lib/exporters";
 import { EVIDENCE_PACK_VERSION } from "../lib/evidencePack";
 import { loadMarkerSummary, prewarmMarkerIndex, prewarmSearchIndex, searchMarkerPage } from "../lib/ai/searchIndex";
-import { ExplorerTab, InsightCategory, MarkerSort, ProfileMeta, ReportFacets, StoredMarkerSummary, StoredReportEntry } from "../types";
+import { ExplorerTab, InsightCategory, MarkerSort, ProfileMeta, ReportFacets, SavedProfileSummary, StoredMarkerSummary, StoredReportEntry } from "../types";
 
 interface ExplorerScreenProps {
   isLibraryReady: boolean;
+  /** Other saved reports, offered in the same-person check. */
+  profiles?: SavedProfileSummary[];
 }
 
 const PAGE_SIZE = 50;
@@ -296,6 +301,7 @@ function hasByokChatCredentials(byok: ByokState): boolean {
 
 export function ExplorerScreen({
   isLibraryReady,
+  profiles = [],
 }: ExplorerScreenProps) {
   const { profileId } = useParams<{ profileId: string }>();
   const navigate = useNavigate();
@@ -456,9 +462,37 @@ export function ExplorerScreen({
     ? (finding: StoredReportEntry) => openAiWithPrompt(promptForFinding(finding))
     : undefined;
 
+  function renderOverview(currentProfile: ProfileMeta) {
+    const candidates = profiles
+      .filter((candidate) => candidate.id !== currentProfile.id)
+      .map((candidate) => ({
+        id: candidate.id,
+        name: candidate.name,
+        provider: candidate.dna.provider,
+        markerCount: candidate.dna.markerCount,
+      }));
+
+    return (
+      <OverviewContent profile={currentProfile} onExploreCategory={setTab}>
+        <SamePersonCheckCard
+          key={currentProfile.id}
+          currentName={currentProfile.name}
+          candidates={candidates}
+          onCompare={async (otherProfileId) => {
+            const otherMarkers = await loadProfileMarkers(otherProfileId);
+            if (!otherMarkers) {
+              throw new Error("That report's DNA data could not be loaded. Reopen it once, then try again.");
+            }
+            return compareGenotypes(currentProfile.dna.markers, otherMarkers);
+          }}
+        />
+      </OverviewContent>
+    );
+  }
+
   function renderExplorerContent(currentProfile: ProfileMeta) {
     if (tab === "overview") {
-      return <OverviewContent profile={currentProfile} onExploreCategory={setTab} />;
+      return renderOverview(currentProfile);
     }
 
     if (tab === "ai") {
@@ -475,7 +509,7 @@ export function ExplorerScreen({
           onOpenSettings={openSettings}
         />
       ) : (
-        <OverviewContent profile={currentProfile} onExploreCategory={setTab} />
+        renderOverview(currentProfile)
       );
     }
 

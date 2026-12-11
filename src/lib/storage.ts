@@ -848,6 +848,14 @@ function loadReportEntriesForProfile(store: IDBObjectStore, profileId: string): 
   });
 }
 
+/** Loads only a profile's markers (no report entries), e.g. for the same-person check. */
+export async function loadProfileMarkers(profileId: string): Promise<CompactMarker[] | null> {
+  const db = await openDb();
+  const transaction = db.transaction(PROFILE_DNA_STORE, "readonly");
+  const dna = await readProfileDna(transaction.objectStore(PROFILE_DNA_STORE), profileId);
+  return dna?.markers ?? null;
+}
+
 export async function loadSearchIndexSource(profileId: string): Promise<SearchIndexSource | null> {
   const db = await openDb();
   const transaction = db.transaction([PROFILE_META_STORE, PROFILE_DNA_STORE, REPORT_ENTRY_STORE], "readonly");

@@ -304,6 +304,7 @@ export default function App() {
         element={
           <ExplorerScreen
             isLibraryReady={isLibraryReady}
+            profiles={profiles}
           />
         }
       />

@@ -539,9 +539,12 @@ export function SettingsModal({
 export function OverviewContent({
   profile,
   onExploreCategory,
+  children,
 }: {
   profile: ProfileMeta;
   onExploreCategory: (tab: ExplorerTab) => void;
+  /** Extra overview sections, such as the same-person check. */
+  children?: ReactNode;
 }) {
   const categories = profile.report.tabs.filter((tab) => tab.tab !== "overview");
   const totalFindings = profile.report.tabs.find((tab) => tab.tab === "overview")?.count ?? 0;
@@ -631,6 +634,7 @@ export function OverviewContent({
           </ul>
         </article>
       </section>
+      {children}
     </main>
   );
 }
