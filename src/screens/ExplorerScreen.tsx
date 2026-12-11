@@ -27,6 +27,7 @@ import {
   loadReportEntry,
 } from "../lib/storage";
 import { loadExplorerPage } from "../lib/explorerSearch";
+import { downloadProfileExport, type ExportKind } from "../lib/exporters";
 import { EVIDENCE_PACK_VERSION } from "../lib/evidencePack";
 import { loadMarkerSummary, prewarmMarkerIndex, prewarmSearchIndex, searchMarkerPage } from "../lib/ai/searchIndex";
 import { ExplorerTab, InsightCategory, MarkerSort, ProfileMeta, ReportFacets, StoredMarkerSummary, StoredReportEntry } from "../types";
@@ -316,6 +317,8 @@ export function ExplorerScreen({
     return byokStateFromSettings(initialSettings);
   });
   const openSettings = useCallback(() => setIsSettingsOpen(true), []);
+  const [exportingKind, setExportingKind] = useState<ExportKind | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
   const previousTabRef = useRef<ExplorerTab | null>(null);
 
   const filterKey = useMemo(() => filterSearchKey(searchParams), [searchParams]);
@@ -516,6 +519,19 @@ export function ExplorerScreen({
         onTabChange={setTab}
         onBackHome={() => navigate("/")}
         onOpenSettings={openSettings}
+        onExport={(kind) => {
+          if (exportingKind) return;
+          setExportError(null);
+          setExportingKind(kind);
+          downloadProfileExport(profile, kind)
+            .catch((error: unknown) => {
+              console.error(error);
+              setExportError("Deana could not build the download. Try again, or close other tabs if this report is very large.");
+            })
+            .finally(() => setExportingKind(null));
+        }}
+        exportingKind={exportingKind}
+        exportError={exportError}
       >
         {renderExplorerContent(profile)}
       </ExplorerShell>
