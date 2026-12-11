@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Route, Routes } from "react-router-dom";
-import { deleteProfile, loadProfileMeta, loadProfileSummaries, saveProfile } from "./lib/storage";
+import { deleteProfile, ensureStorageForProfile, loadProfileMeta, loadProfileSummaries, saveProfile } from "./lib/storage";
 import { createProfile as buildProfile } from "./lib/profiles";
 import { clearSearchIndex, prewarmSearchIndex } from "./lib/ai/searchIndex";
 import {
@@ -202,6 +202,7 @@ export default function App() {
     parsed: ParsedDnaFile,
     onProgress?: (snapshot: EvidenceProgressSnapshot) => void,
   ): Promise<SavedProfileSummary> {
+    await ensureStorageForProfile(parsed.markers.length);
     const evidenceSupplement = await enrichWithEvidence(parsed, onProgress);
     const nextProfile = buildProfile(name, parsed, { evidence: evidenceSupplement });
     return finalizeProfileEvidence(nextProfile, evidenceSupplement, onProgress, { preservePersistentCache: true });

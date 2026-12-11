@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { compareStoredChatMessages, describeSaveError, ensureCurrentProfile, stripProfileSupplementsForMetaStorage } from "./storage";
+import {
+  compareStoredChatMessages,
+  describeSaveError,
+  ensureCurrentProfile,
+  ensureStorageForProfile,
+  estimateProfileStorageBytes,
+  joinMarkerChunks,
+  splitMarkersIntoChunks,
+  stripProfileSupplementsForMetaStorage,
+} from "./storage";
+import type { CompactMarker } from "../types";
 import { EVIDENCE_PACK_VERSION } from "./evidencePack";
 import { makeParsedDnaFile, makeSavedProfile } from "../test/fixtures";
 import type { EvidenceSupplement, StoredChatMessage } from "../types";
@@ -159,5 +169,50 @@ describe("describeSaveError", () => {
   it("passes unrelated errors through unchanged", () => {
     const original = new Error("something else");
     expect(describeSaveError(original)).toBe(original);
+  });
+});
+
+describe("marker chunking", () => {
+  const markers: CompactMarker[] = Array.from({ length: 7 }, (_, i) => [`rs${i}`, "1", i + 1, "AG"]);
+
+  it("splits markers into ordered chunks and joins them back losslessly", () => {
+    const chunks = splitMarkersIntoChunks(markers, 3);
+    expect(chunks.map((chunk) => chunk.length)).toEqual([3, 3, 1]);
+    expect(joinMarkerChunks(chunks, 3)).toEqual(markers);
+  });
+
+  it("handles a profile with no markers", () => {
+    expect(splitMarkersIntoChunks([], 3)).toEqual([]);
+    expect(joinMarkerChunks([], 0)).toEqual([]);
+  });
+
+  it("refuses to return partial DNA when a chunk is missing", () => {
+    const chunks = splitMarkersIntoChunks(markers, 3);
+    expect(() => joinMarkerChunks(chunks.slice(0, 2), 3)).toThrow(/incomplete/);
+  });
+});
+
+describe("ensureStorageForProfile", () => {
+  it("passes when the browser reports enough free space", async () => {
+    const needed = estimateProfileStorageBytes(1_000_000);
+    await expect(
+      ensureStorageForProfile(1_000_000, async () => ({ quota: needed * 2, usage: 0 })),
+    ).resolves.toBeUndefined();
+  });
+
+  it("explains the shortfall when free space is too small", async () => {
+    await expect(
+      ensureStorageForProfile(5_000_000, async () => ({ quota: 200 * 1024 * 1024, usage: 150 * 1024 * 1024 })),
+    ).rejects.toThrow(/5,000,000 markers.*only 50\.0 MB is available/);
+  });
+
+  it("does not block when the browser cannot report storage", async () => {
+    await expect(ensureStorageForProfile(5_000_000, undefined)).resolves.toBeUndefined();
+    await expect(ensureStorageForProfile(5_000_000, async () => ({}))).resolves.toBeUndefined();
+    await expect(
+      ensureStorageForProfile(5_000_000, async () => {
+        throw new Error("unavailable");
+      }),
+    ).resolves.toBeUndefined();
   });
 });

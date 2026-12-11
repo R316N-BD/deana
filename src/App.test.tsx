@@ -59,6 +59,7 @@ const readySearchIndexStatus = vi.hoisted(() => (documentCount = 0) => ({
 vi.mock("./lib/storage", () => ({
   loadProfileSummaries: vi.fn(),
   loadProfileMeta: vi.fn(),
+  ensureStorageForProfile: vi.fn(async () => undefined),
   loadAiConsent: vi.fn(),
   loadAiChatNoticeDismissal: vi.fn(),
   saveAiConsent: vi.fn(),

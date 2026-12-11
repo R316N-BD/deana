@@ -2,6 +2,7 @@ import { EVIDENCE_PACK_VERSION } from "./evidencePack";
 import { DEFAULT_FILTERS, ExplorerFilters, buildEntrySearchText, matchesEntryFilters } from "./explorer";
 import { buildCategoryFacets, generateReport, REPORT_VERSION } from "./reportEngine";
 import {
+  CompactMarker,
   ExplorerPage,
   AiConsentAcceptance,
   INSIGHT_CATEGORIES,
@@ -30,6 +31,17 @@ const AI_CHAT_MESSAGE_STORE = "ai_chat_messages";
 const SEARCH_INDEX_CACHE_STORE = "search_index_cache";
 const DB_VERSION = 7;
 const PAGE_SIZE = 50;
+
+// Whole-genome files can hold millions of markers. Storing them as one huge
+// IndexedDB value makes Chromium serialize hundreds of MB at once, which can
+// abort the save, so markers are written as many smaller chunk records in the
+// same store. Records written before chunking (no markerChunkCount) still load.
+export const MARKER_CHUNK_SIZE = 100_000;
+const MARKER_CHUNK_KEY_SEPARATOR = "::markers::";
+
+// Rough upper bounds used to warn before a save that cannot fit.
+const ESTIMATED_BYTES_PER_MARKER = 64;
+const ESTIMATED_REPORT_BYTES = 50 * 1024 * 1024;
 
 const ENTRY_PROFILE_INDEX = "profileId";
 const ENTRY_CATEGORY_ID_INDEX = "profileCategoryId";
@@ -69,6 +81,13 @@ interface StoredProfileMetaRecord extends Omit<ProfileMeta, "dna" | "supplements
 interface StoredProfileDnaRecord {
   id: string;
   dna: ParsedDnaFile;
+  /** Set when markers live in separate chunk records; dna.markers is then empty. */
+  markerChunkCount?: number;
+}
+
+interface StoredMarkerChunkRecord {
+  id: string;
+  markers: CompactMarker[];
 }
 
 export interface SearchIndexProfileMetadata {
@@ -355,11 +374,105 @@ function stripStoredProfileMetadata(transaction: IDBTransaction) {
   };
 }
 
-function toStoredProfileDna(profile: SavedProfile): StoredProfileDnaRecord {
-  return {
+export function splitMarkersIntoChunks(markers: CompactMarker[], chunkSize = MARKER_CHUNK_SIZE): CompactMarker[][] {
+  const chunks: CompactMarker[][] = [];
+  for (let start = 0; start < markers.length; start += chunkSize) {
+    chunks.push(markers.slice(start, start + chunkSize));
+  }
+  return chunks;
+}
+
+export function joinMarkerChunks(chunks: CompactMarker[][], expectedChunkCount: number): CompactMarker[] {
+  if (chunks.length !== expectedChunkCount) {
+    throw new Error(
+      `This report's saved DNA data is incomplete (${chunks.length} of ${expectedChunkCount} parts found). Delete the report and upload the file again.`,
+    );
+  }
+  // concat with one argument per chunk avoids spreading millions of markers.
+  return ([] as CompactMarker[]).concat(...chunks);
+}
+
+function markerChunkKey(profileId: string, index: number): string {
+  // Zero padding keeps chunk keys in numeric order for getAll().
+  return `${profileId}${MARKER_CHUNK_KEY_SEPARATOR}${String(index).padStart(6, "0")}`;
+}
+
+function markerChunkRange(profileId: string): IDBKeyRange {
+  const prefix = `${profileId}${MARKER_CHUNK_KEY_SEPARATOR}`;
+  return IDBKeyRange.bound(prefix, `${prefix}\uffff`);
+}
+
+function putProfileDna(dnaStore: IDBObjectStore, profile: SavedProfile): void {
+  const chunks = splitMarkersIntoChunks(profile.dna.markers);
+  // Drop chunks from any earlier save of this profile; requests run in order.
+  dnaStore.delete(markerChunkRange(profile.id));
+  dnaStore.put({
     id: profile.id,
-    dna: profile.dna,
+    dna: { ...profile.dna, markers: [] },
+    markerChunkCount: chunks.length,
+  } satisfies StoredProfileDnaRecord);
+  chunks.forEach((markers, index) => {
+    dnaStore.put({ id: markerChunkKey(profile.id, index), markers } satisfies StoredMarkerChunkRecord);
+  });
+}
+
+async function readProfileDna(dnaStore: IDBObjectStore, profileId: string): Promise<ParsedDnaFile | null> {
+  const record = await requestToPromise(dnaStore.get(profileId) as IDBRequest<StoredProfileDnaRecord | undefined>);
+  if (!record) return null;
+  if (record.markerChunkCount === undefined) return record.dna;
+
+  const chunks = await requestToPromise(
+    dnaStore.getAll(markerChunkRange(profileId)) as IDBRequest<StoredMarkerChunkRecord[]>,
+  );
+  return {
+    ...record.dna,
+    markers: joinMarkerChunks(chunks.map((chunk) => chunk.markers), record.markerChunkCount),
   };
+}
+
+export function estimateProfileStorageBytes(markerCount: number): number {
+  return markerCount * ESTIMATED_BYTES_PER_MARKER + ESTIMATED_REPORT_BYTES;
+}
+
+function formatBytes(bytes: number): string {
+  const units = ["bytes", "KB", "MB", "GB", "TB"];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${value.toFixed(unit === 0 ? 0 : 1)} ${units[unit]}`;
+}
+
+/**
+ * Fails fast, before the slow evidence step, when the browser clearly does not
+ * have room for this profile. Browsers that cannot report storage are allowed
+ * through; the save itself still reports quota errors clearly.
+ */
+export async function ensureStorageForProfile(
+  markerCount: number,
+  estimate: (() => Promise<StorageEstimate>) | undefined = typeof navigator !== "undefined" && navigator.storage?.estimate
+    ? () => navigator.storage.estimate()
+    : undefined,
+): Promise<void> {
+  if (!estimate) return;
+
+  let result: StorageEstimate;
+  try {
+    result = await estimate();
+  } catch {
+    return;
+  }
+  if (typeof result.quota !== "number" || typeof result.usage !== "number") return;
+
+  const needed = estimateProfileStorageBytes(markerCount);
+  const available = Math.max(0, result.quota - result.usage);
+  if (needed > available) {
+    throw new Error(
+      `This file has ${markerCount.toLocaleString()} markers and needs about ${formatBytes(needed)} of browser storage, but only ${formatBytes(available)} is available. Free up disk space, delete older reports, or use a regular (not private/incognito) window, then try again.`,
+    );
+  }
 }
 
 function toSearchIndexProfileMetadata(meta: StoredProfileMetaRecord): SearchIndexProfileMetadata {
@@ -512,7 +625,6 @@ function writeNormalizedProfile(transaction: IDBTransaction, profile: SavedProfi
   const dnaStore = transaction.objectStore(PROFILE_DNA_STORE);
   const entryStore = transaction.objectStore(REPORT_ENTRY_STORE);
   const meta = toStoredProfileMeta(profile);
-  const dna = toStoredProfileDna(profile);
   const entries = toStoredReportEntries(profile);
 
   // Open the index cursor before the large DNA write. Chromium can abort a
@@ -521,7 +633,7 @@ function writeNormalizedProfile(transaction: IDBTransaction, profile: SavedProfi
   // "transaction has finished" error instead of the real cause.
   const deleted = deleteEntriesForProfile(entryStore, profile.id);
   metaStore.put(meta);
-  dnaStore.put(dna);
+  putProfileDna(dnaStore, profile);
 
   return deleted.then(() => {
     for (const entry of entries) {
@@ -546,7 +658,7 @@ function migrateLegacyProfiles(transaction: IDBTransaction) {
 
     const profile = ensureCurrentProfile(cursor.value as SavedProfile);
     metaStore.put(toStoredProfileMeta(profile));
-    dnaStore.put(toStoredProfileDna(profile));
+    putProfileDna(dnaStore, profile);
 
     for (const entry of toStoredReportEntries(profile)) {
       entryStore.put(entry);
@@ -571,17 +683,15 @@ export async function loadProfileMeta(profileId: string): Promise<ProfileMeta | 
   const metaRecord = await requestToPromise(
     transaction.objectStore(PROFILE_META_STORE).get(profileId) as IDBRequest<StoredProfileMetaRecord | undefined>,
   );
-  const dnaRecord = await requestToPromise(
-    transaction.objectStore(PROFILE_DNA_STORE).get(profileId) as IDBRequest<StoredProfileDnaRecord | undefined>,
-  );
+  const dna = await readProfileDna(transaction.objectStore(PROFILE_DNA_STORE), profileId);
 
-  if (!metaRecord || !dnaRecord) {
+  if (!metaRecord || !dna) {
     return null;
   }
 
   const profile = {
     ...metaRecord,
-    dna: dnaRecord.dna,
+    dna,
   };
 
   if (profileNeedsReportShapeRegeneration(profile)) {
@@ -744,9 +854,7 @@ export async function loadSearchIndexSource(profileId: string): Promise<SearchIn
   const metaPromise = requestToPromise(
     transaction.objectStore(PROFILE_META_STORE).get(profileId) as IDBRequest<StoredProfileMetaRecord | undefined>,
   );
-  const dnaPromise = requestToPromise(
-    transaction.objectStore(PROFILE_DNA_STORE).get(profileId) as IDBRequest<StoredProfileDnaRecord | undefined>,
-  );
+  const dnaPromise = readProfileDna(transaction.objectStore(PROFILE_DNA_STORE), profileId);
   const entriesPromise = loadReportEntriesForProfile(transaction.objectStore(REPORT_ENTRY_STORE), profileId);
   const [meta, dna, entries] = await Promise.all([metaPromise, dnaPromise, entriesPromise]);
 
@@ -754,7 +862,7 @@ export async function loadSearchIndexSource(profileId: string): Promise<SearchIn
 
   return {
     metadata: toSearchIndexProfileMetadata(meta),
-    markers: dna.dna.markers,
+    markers: dna.markers,
     entries,
   };
 }
@@ -1025,6 +1133,7 @@ export async function deleteProfile(id: string): Promise<void> {
 
   metaStore.delete(id);
   dnaStore.delete(id);
+  dnaStore.delete(markerChunkRange(id));
   consentStore.delete(id);
   searchIndexCacheStore.delete(id);
   await Promise.all([
